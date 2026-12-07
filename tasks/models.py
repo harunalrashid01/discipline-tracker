@@ -157,6 +157,10 @@ class Task(models.Model):
         default=True,
         help_text="Inactive tasks are hidden from the daily view",
     )
+    repeat = models.BooleanField(
+        default=False,
+        help_text="For Today / Particular Date tasks: if checked, uncompleted tasks move to the next day until completed",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     category = models.ForeignKey(
@@ -244,6 +248,54 @@ class Task(models.Model):
             self.ANYTIME: "Anytime",
         }
         return labels.get(self.time_slot, "Anytime")
+
+    @classmethod
+    def sync_date_tasks(cls, target_date=None):
+        """
+        Expire or roll over active 'today' and 'date' tasks whose assigned dates
+        have already ended (< target_date).
+
+        - repeat=False: never roll over; become inactive once no assigned date >= target_date remains.
+        - repeat=True:
+            - uncompleted past dates move to target_date until completed;
+            - completed past dates do not roll over, and if no assigned date >= target_date remains,
+              the task becomes inactive.
+        """
+        if target_date is None:
+            target_date = timezone.localdate()
+
+        date_tasks = (
+            cls.objects.filter(is_active=True, task_type__in=[cls.TODAY, cls.DATE])
+            .prefetch_related("date_assignments", "completions")
+        )
+
+        for task in date_tasks:
+            assignments = list(task.date_assignments.all())
+            if not assignments:
+                continue
+
+            past_dates = [a.date for a in assignments if a.date < target_date]
+            if not past_dates:
+                continue
+
+            has_upcoming_or_today = any(a.date >= target_date for a in assignments)
+
+            if not task.repeat:
+                if not has_upcoming_or_today:
+                    task.is_active = False
+                    task.save(update_fields=["is_active"])
+            else:
+                completed_dates = {c.date for c in task.completions.all()}
+                uncompleted_past = [d for d in past_dates if d not in completed_dates]
+
+                if uncompleted_past:
+                    TaskDateAssignment.objects.get_or_create(task=task, date=target_date)
+                    TaskDateAssignment.objects.filter(
+                        task=task, date__in=uncompleted_past
+                    ).delete()
+                elif not has_upcoming_or_today:
+                    task.is_active = False
+                    task.save(update_fields=["is_active"])
 
 
 class TaskDateAssignment(models.Model):

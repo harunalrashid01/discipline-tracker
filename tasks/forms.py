@@ -79,7 +79,7 @@ class TaskForm(forms.ModelForm):
 
     class Meta:
         model = Task
-        fields = ["title", "description", "task_type", "weekday", "category", "order", "is_active"]
+        fields = ["title", "description", "task_type", "weekday", "category", "order", "repeat", "is_active"]
         widgets = {
             "title": forms.TextInput(attrs={
                 "class": "form-input",
@@ -94,6 +94,7 @@ class TaskForm(forms.ModelForm):
             "weekday": forms.Select(attrs={"class": "form-input", "id": "id_weekday"}),
             "category": forms.Select(attrs={"class": "form-input", "id": "id_category"}),
             "order": forms.NumberInput(attrs={"class": "form-input", "min": 1}),
+            "repeat": forms.CheckboxInput(attrs={"class": "form-checkbox", "id": "id_repeat"}),
             "is_active": forms.CheckboxInput(attrs={"class": "form-checkbox"}),
         }
         labels = {
@@ -103,6 +104,7 @@ class TaskForm(forms.ModelForm):
             "weekday": "Specific Weekday",
             "category": "Category",
             "order": "Display Order",
+            "repeat": "Repeat (move to next day until completed)",
             "is_active": "Active (visible in daily view)",
         }
 
@@ -160,9 +162,10 @@ class TaskForm(forms.ModelForm):
             if task_type == Task.TODAY:
                 task.weekday = None
                 task.save(update_fields=["weekday"])
-                today = timezone.localdate()
-                task.date_assignments.exclude(date=today).delete()
-                TaskDateAssignment.objects.get_or_create(task=task, date=today)
+                if task.is_active or not task.date_assignments.exists():
+                    today = timezone.localdate()
+                    task.date_assignments.exclude(date=today).delete()
+                    TaskDateAssignment.objects.get_or_create(task=task, date=today)
             elif task_type == Task.DATE:
                 task.weekday = None
                 task.save(update_fields=["weekday"])
@@ -170,10 +173,13 @@ class TaskForm(forms.ModelForm):
                 for d in parsed_dates:
                     TaskDateAssignment.objects.get_or_create(task=task, date=d)
             elif task_type == Task.WEEKDAY:
+                task.repeat = False
+                task.save(update_fields=["repeat"])
                 task.date_assignments.all().delete()
             else:
                 task.weekday = None
-                task.save(update_fields=["weekday"])
+                task.repeat = False
+                task.save(update_fields=["weekday", "repeat"])
                 task.date_assignments.all().delete()
 
         if commit:

@@ -38,13 +38,6 @@
         {% endif %}
       </div>
       <div class="form-group">
-        <label class="form-label" for="id_time_slot">{{ form.time_slot.label }}</label>
-        {{ form.time_slot }}
-        {% if form.time_slot.errors %}
-          <span class="form-error">{{ form.time_slot.errors.0 }}</span>
-        {% endif %}
-      </div>
-      <div class="form-group">
         <label class="form-label" for="id_order">{{ form.order.label }}</label>
         {{ form.order }}
         {% if form.order.errors %}
@@ -71,6 +64,20 @@
       </small>
       {% if form.dates.errors %}
         <span class="form-error">{{ form.dates.errors.0 }}</span>
+      {% endif %}
+    </div>
+
+    <!-- Dynamic Repeat Field (shown for 'today' and 'date' task types) -->
+    <div class="form-group" id="repeat-group" style="display: none;">
+      <div class="form-check-group" style="margin-bottom: 4px;">
+        {{ form.repeat }}
+        <label class="form-check-label" for="id_repeat">🔁 {{ form.repeat.label }}</label>
+      </div>
+      <small style="display:block; color:var(--clr-text-muted); font-size:0.8rem;">
+        If checked, unfinished tasks automatically move to the next day until completed, then become inactive the day after completion. If unchecked, the task becomes inactive after its assigned date ends.
+      </small>
+      {% if form.repeat.errors %}
+        <span class="form-error">{{ form.repeat.errors.0 }}</span>
       {% endif %}
     </div>
 
@@ -109,6 +116,7 @@
     const taskTypeSelect = document.getElementById("id_task_type");
     const weekdayGroup   = document.getElementById("weekday-group");
     const datesGroup     = document.getElementById("dates-group");
+    const repeatGroup    = document.getElementById("repeat-group");
 
     function updateDynamicFields() {
       if (!taskTypeSelect) return;
@@ -122,6 +130,10 @@
       } else {
         if (weekdayGroup) weekdayGroup.style.display = "none";
         if (datesGroup)   datesGroup.style.display   = "none";
+      }
+
+      if (repeatGroup) {
+        repeatGroup.style.display = (val === "today" || val === "date") ? "block" : "none";
       }
     }
 

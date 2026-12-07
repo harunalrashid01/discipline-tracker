@@ -108,6 +108,7 @@
           </div>
         </div>
         <div class="manage-actions">
+          {% if task.repeat %}<span class="slot-badge" style="background: rgba(96, 165, 250, 0.18); color: var(--clr-blue);">🔁 Repeat</span>{% endif %}
           <span class="slot-badge slot-badge--{{ task.time_slot }}">{{ task.get_time_slot_icon }} {{ task.get_time_slot_short_label }}</span>
           {% if task.category %}<span class="slot-badge" style="background:{{ task.category.color }};">{{ task.category.icon }} {{ task.category.name }}</span>{% endif %}
           {% if not task.is_active %}<span class="inactive-badge">Inactive</span>{% endif %}
@@ -164,6 +165,7 @@
           </div>
         </div>
         <div class="manage-actions">
+          {% if task.repeat %}<span class="slot-badge" style="background: rgba(96, 165, 250, 0.18); color: var(--clr-blue);">🔁 Repeat</span>{% endif %}
           <span class="slot-badge slot-badge--{{ task.time_slot }}">{{ task.get_time_slot_icon }} {{ task.get_time_slot_short_label }}</span>
           {% if task.category %}<span class="slot-badge" style="background:{{ task.category.color }};">{{ task.category.icon }} {{ task.category.name }}</span>{% endif %}
           {% if not task.is_active %}<span class="inactive-badge">Inactive</span>{% endif %}

@@ -87,11 +87,11 @@ class TaskDateAssignmentInline(admin.TabularInline):
 
 @admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
-    list_display = ["order", "title", "category_badge", "task_type", "time_slot", "weekday_display", "is_active", "updated_at"]
+    list_display = ["order", "title", "category_badge", "task_type", "repeat", "time_slot", "weekday_display", "is_active", "updated_at"]
     list_display_links = ["title"]
-    list_filter = ["task_type", "time_slot", "category", "is_active", "weekday"]
+    list_filter = ["task_type", "repeat", "time_slot", "category", "is_active", "weekday"]
     search_fields = ["title", "description"]
-    list_editable = ["order", "is_active"]
+    list_editable = ["order", "repeat", "is_active"]
     ordering = ["order", "created_at"]
     inlines = [TaskDateAssignmentInline]
 
@@ -100,8 +100,8 @@ class TaskAdmin(admin.ModelAdmin):
             "fields": ("title", "description")
         }),
         ("Scheduling & Section", {
-            "fields": ("task_type", "time_slot", "weekday", "order", "is_active"),
-            "description": "Control when, in which time section, and whether this task appears.",
+            "fields": ("task_type", "time_slot", "weekday", "order", "repeat", "is_active"),
+            "description": "Control when, in which time section, and whether this task repeats or is active.",
         }),
         ("Category", {
             "fields": ("category",),

@@ -493,3 +493,207 @@ class TimeSlotTests(TestCase):
         self.assertContains(response, "ACTIVE NOW")
         self.assertContains(response, "All Tasks")
 
+
+class DateTaskRepeatAndAutoExpireTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="testuser", password="password123")
+        self.client = Client()
+        self.client.force_login(self.user)
+        self.day1 = date(2026, 12, 7)
+        self.day2 = date(2026, 12, 8)
+        self.day3 = date(2026, 12, 9)
+        self.day4 = date(2026, 12, 10)
+
+    def test_today_task_repeat_no_uncompleted_becomes_inactive_next_day(self):
+        task = Task.objects.create(title="One-day task", task_type=Task.TODAY, repeat=False, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day1)
+
+        pending, _ = get_tasks_for_day("odd", self.day1)
+        self.assertIn(task, pending)
+
+        # Next day: should NOT move, should become inactive
+        pending_d2, completed_d2 = get_tasks_for_day("even", self.day2)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+        self.assertNotIn(task, pending_d2)
+        self.assertNotIn(task, completed_d2)
+        self.assertFalse(TaskDateAssignment.objects.filter(task=task, date=self.day2).exists())
+
+    def test_today_task_repeat_no_completed_stays_today_then_inactive_next_day(self):
+        task = Task.objects.create(title="Completed one-day task", task_type=Task.TODAY, repeat=False, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day1)
+        TaskCompletion.objects.create(task=task, date=self.day1)
+
+        # Same day: still active & shown in completed
+        _, completed_d1 = get_tasks_for_day("odd", self.day1)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, completed_d1)
+
+        # Next day: becomes inactive
+        pending_d2, completed_d2 = get_tasks_for_day("even", self.day2)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+        self.assertNotIn(task, pending_d2)
+        self.assertNotIn(task, completed_d2)
+
+    def test_today_task_repeat_yes_uncompleted_moves_day_by_day_until_completed(self):
+        task = Task.objects.create(title="Carry-over today task", task_type=Task.TODAY, repeat=True, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day1)
+
+        # Day 2 (uncompleted on Day 1) -> moves to Day 2
+        pending_d2, _ = get_tasks_for_day("even", self.day2)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, pending_d2)
+        self.assertTrue(TaskDateAssignment.objects.filter(task=task, date=self.day2).exists())
+
+        # Day 4 (skipped Day 3, still uncompleted) -> moves to Day 4
+        pending_d4, _ = get_tasks_for_day("even", self.day4)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, pending_d4)
+
+        # Complete on Day 4
+        TaskCompletion.objects.create(task=task, date=self.day4)
+        _, completed_d4 = get_tasks_for_day("even", self.day4)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, completed_d4)
+
+        # Day 5 -> becomes inactive
+        day5 = self.day4 + timedelta(days=1)
+        pending_d5, completed_d5 = get_tasks_for_day("odd", day5)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+        self.assertNotIn(task, pending_d5)
+        self.assertNotIn(task, completed_d5)
+
+    def test_today_task_repeat_yes_completed_same_day_becomes_inactive_tomorrow(self):
+        task = Task.objects.create(title="Done today repeat task", task_type=Task.TODAY, repeat=True, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day1)
+        TaskCompletion.objects.create(task=task, date=self.day1)
+
+        # Still active on Day 1
+        _, completed_d1 = get_tasks_for_day("odd", self.day1)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, completed_d1)
+
+        # Tomorrow (Day 2): becomes inactive and does not move
+        pending_d2, completed_d2 = get_tasks_for_day("even", self.day2)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+        self.assertNotIn(task, pending_d2)
+        self.assertNotIn(task, completed_d2)
+
+    def test_particular_date_repeat_no_stays_active_before_date_and_expires_after(self):
+        task = Task.objects.create(title="Future date no-repeat", task_type=Task.DATE, repeat=False, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day3)
+
+        # Day 1 & Day 2: before assigned date, stays active even though not shown
+        pending_d1, _ = get_tasks_for_day("odd", self.day1)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertNotIn(task, pending_d1)
+
+        # Day 3: appears on its assigned date
+        pending_d3, _ = get_tasks_for_day("odd", self.day3)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, pending_d3)
+
+        # Day 4: after assigned date ends, becomes inactive
+        pending_d4, _ = get_tasks_for_day("even", self.day4)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+        self.assertNotIn(task, pending_d4)
+
+    def test_particular_date_repeat_yes_moves_until_completed_then_inactive(self):
+        task = Task.objects.create(title="Future date repeat", task_type=Task.DATE, repeat=True, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day2)
+
+        # Day 1: stays active before Day 2
+        get_tasks_for_day("odd", self.day1)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+
+        # Day 2: available, not completed
+        pending_d2, _ = get_tasks_for_day("even", self.day2)
+        self.assertIn(task, pending_d2)
+
+        # Day 3: moves to Day 3 since not completed on Day 2
+        pending_d3, _ = get_tasks_for_day("odd", self.day3)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, pending_d3)
+
+        # Complete on Day 3
+        TaskCompletion.objects.create(task=task, date=self.day3)
+
+        # Day 4: becomes inactive from Day 4
+        pending_d4, completed_d4 = get_tasks_for_day("even", self.day4)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+        self.assertNotIn(task, pending_d4)
+        self.assertNotIn(task, completed_d4)
+
+    def test_particular_date_multiple_dates_with_repeat(self):
+        task = Task.objects.create(title="Multi-date repeat", task_type=Task.DATE, repeat=True, order=1)
+        TaskDateAssignment.objects.create(task=task, date=self.day1)
+        TaskDateAssignment.objects.create(task=task, date=self.day4)
+
+        # Missed day1 -> rolls over to day2 without breaking day4
+        pending_d2, _ = get_tasks_for_day("even", self.day2)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertIn(task, pending_d2)
+        self.assertTrue(TaskDateAssignment.objects.filter(task=task, date=self.day4).exists())
+
+        # Complete on day2 -> on day3 stays active for upcoming day4
+        TaskCompletion.objects.create(task=task, date=self.day2)
+        pending_d3, _ = get_tasks_for_day("odd", self.day3)
+        task.refresh_from_db()
+        self.assertTrue(task.is_active)
+        self.assertNotIn(task, pending_d3)
+
+        # On day4 appears again; complete on day4 -> inactive on day5
+        pending_d4, _ = get_tasks_for_day("even", self.day4)
+        self.assertIn(task, pending_d4)
+        TaskCompletion.objects.create(task=task, date=self.day4)
+        day5 = self.day4 + timedelta(days=1)
+        get_tasks_for_day("odd", day5)
+        task.refresh_from_db()
+        self.assertFalse(task.is_active)
+
+    def test_task_form_repeat_checkbox_and_task_form_page(self):
+        response = self.client.get(reverse("add_task"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="repeat"')
+
+        form_today = TaskForm(data={
+            "title": "Form Today Repeat",
+            "task_type": Task.TODAY,
+            "order": 1,
+            "repeat": True,
+            "is_active": True,
+        })
+        self.assertTrue(form_today.is_valid())
+        t1 = form_today.save()
+        self.assertTrue(t1.repeat)
+        self.assertEqual(t1.date_assignments.count(), 1)
+
+        form_date = TaskForm(data={
+            "title": "Form Date No Repeat",
+            "task_type": Task.DATE,
+            "dates": "15/12/2026",
+            "order": 2,
+            "repeat": False,
+            "is_active": True,
+        })
+        self.assertTrue(form_date.is_valid())
+        t2 = form_date.save()
+        self.assertFalse(t2.repeat)
+        self.assertEqual(t2.date_assignments.first().date, date(2026, 12, 15))
+
+

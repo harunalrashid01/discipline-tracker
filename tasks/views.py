@@ -89,6 +89,7 @@ def get_tasks_for_day(day_type: str, today: date):
     Returns two lists: (pending_tasks, completed_tasks)
     Each item is a Task object annotated with .completed (bool).
     """
+    Task.sync_date_tasks(today)
     conditions = get_applicable_tasks_query(today)
 
     tasks = (
@@ -288,8 +289,9 @@ def complete_task(request, task_id):
     AJAX endpoint: mark a task as completed for today.
     Validates task availability for today before completing.
     """
-    task = get_object_or_404(Task, id=task_id, is_active=True)
     today = timezone.localdate()
+    Task.sync_date_tasks(today)
+    task = get_object_or_404(Task, id=task_id)
 
     if not is_task_available_on(task, today):
         return JsonResponse({
@@ -325,8 +327,9 @@ def undo_task(request, task_id):
     AJAX endpoint: undo a task completion for today.
     Validates task availability for today before undoing.
     """
-    task = get_object_or_404(Task, id=task_id)
     today = timezone.localdate()
+    Task.sync_date_tasks(today)
+    task = get_object_or_404(Task, id=task_id)
 
     if not is_task_available_on(task, today):
         return JsonResponse({
@@ -368,7 +371,16 @@ def history(request):
     for entry in history_data:
         d = entry["date"]
         conditions = get_applicable_tasks_query(d)
-        total_for_day = Task.objects.filter(is_active=True).filter(conditions).distinct().count()
+        total_for_day = (
+            Task.objects.filter(
+                Q(is_active=True)
+                | Q(completions__date=d)
+                | Q(task_type__in=[Task.TODAY, Task.DATE], date_assignments__date=d)
+            )
+            .filter(conditions)
+            .distinct()
+            .count()
+        )
 
         enriched.append({
             "date": d,
@@ -389,6 +401,7 @@ def manage_tasks(request):
     """
     Task management page — list all tasks with edit/delete options.
     """
+    Task.sync_date_tasks(timezone.localdate())
     tasks = Task.objects.all().order_by("task_type", "order")
     site_settings = DisciplineSettings.get_settings()
     context = {
