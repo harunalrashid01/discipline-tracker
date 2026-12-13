@@ -125,17 +125,22 @@
     <h2 class="tasks-group-heading pending-heading">
       <span class="heading-dot dot-pending"></span>
       PENDING
-      <span class="tasks-count-badge">{{ pending_tasks|length }}</span>
+      <span class="reorder-hint">Drag ⋮⋮ to reorder</span>
+      <span class="reorder-status" id="reorder-status" aria-live="polite"></span>
+      <span class="tasks-count-badge" id="pending-count-badge">{{ pending_tasks|length }}</span>
     </h2>
-    <div class="task-list" id="pending-list">
+    <div class="task-list sortable-task-list" id="pending-list">
       {% for task in pending_tasks %}
       <div class="task-card task-card--pending"
            id="task-card-{{ task.id }}"
            data-task-id="{{ task.id }}"
-           data-time-slot="{{ task.time_slot }}">
+           data-time-slot="{{ task.time_slot }}"
+           draggable="true">
         <div class="task-card-inner">
-          <div class="task-num-wrap">
-            <div class="task-number">{{ task.order }}</div>
+          <span class="drag-handle" title="Drag to reorder" aria-label="Drag task to reorder">⋮⋮</span>
+          <div class="task-num-wrap" title="Sr. No. {{ forloop.counter }}">
+            <span class="sr-label">Sr.</span>
+            <div class="task-number sr-number">{{ forloop.counter }}</div>
           </div>
           <div class="task-body">
             <h3 class="task-title">{{ task.title }}</h3>
@@ -151,7 +156,7 @@
           <button class="btn-done"
                   id="done-btn-{{ task.id }}"
                   onclick="completeTask({{ task.id }})"
-                  aria-label="Mark task {{ task.order }} as done">
+                  aria-label="Mark task {{ forloop.counter }} as done">
             <span class="btn-done-icon">✓</span>
             <span class="btn-done-text">Done</span>
           </button>
@@ -168,17 +173,20 @@
     <h2 class="tasks-group-heading completed-heading">
       <span class="heading-dot dot-completed"></span>
       COMPLETED
-      <span class="tasks-count-badge tasks-count-badge--done">{{ completed_tasks|length }}</span>
+      <span class="tasks-count-badge tasks-count-badge--done" id="completed-count-badge">{{ completed_tasks|length }}</span>
     </h2>
-    <div class="task-list" id="completed-list">
+    <div class="task-list sortable-task-list" id="completed-list">
       {% for task in completed_tasks %}
       <div class="task-card task-card--completed"
            id="task-card-{{ task.id }}"
            data-task-id="{{ task.id }}"
-           data-time-slot="{{ task.time_slot }}">
+           data-time-slot="{{ task.time_slot }}"
+           draggable="true">
         <div class="task-card-inner">
-          <div class="task-num-wrap">
-            <div class="task-number completed-num">✓</div>
+          <span class="drag-handle" title="Drag to reorder" aria-label="Drag task to reorder">⋮⋮</span>
+          <div class="task-num-wrap" title="Sr. No. {{ forloop.counter }}">
+            <span class="sr-label">Sr.</span>
+            <div class="task-number completed-num sr-number">{{ forloop.counter }}</div>
           </div>
           <div class="task-body">
             <h3 class="task-title task-title--done">{{ task.title }}</h3>
@@ -194,7 +202,7 @@
           <button class="btn-undo"
                   id="undo-btn-{{ task.id }}"
                   onclick="undoTask({{ task.id }})"
-                  aria-label="Undo task {{ task.order }}">
+                  aria-label="Undo task {{ forloop.counter }}">
             ↩ Undo
           </button>
         </div>
@@ -265,6 +273,7 @@
   window.CSRF_TOKEN = "{{ csrf_token }}";
   window.COMPLETE_URL = "{% url 'complete_task' 0 %}".replace("/0/", "/{id}/");
   window.UNDO_URL = "{% url 'undo_task' 0 %}".replace("/0/", "/{id}/");
+  window.REORDER_URL = "{% url 'reorder_tasks' %}";
   window.CURRENT_TIME_SLOT = "all";
 
   // Highlight category pill on hover with its color

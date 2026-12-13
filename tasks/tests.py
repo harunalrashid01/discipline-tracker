@@ -697,3 +697,158 @@ class DateTaskRepeatAndAutoExpireTests(TestCase):
         self.assertEqual(t2.date_assignments.first().date, date(2026, 12, 15))
 
 
+class DayOptionAndTaskReorderTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="testuser", password="password123", is_staff=True, is_superuser=True)
+        self.client = Client()
+        self.client.force_login(self.user)
+        self.monday = date(2026, 12, 14)    # Monday
+        self.tuesday = date(2026, 12, 15)   # Tuesday
+        self.saturday = date(2026, 12, 19)  # Saturday
+        self.sunday = date(2026, 12, 20)    # Sunday
+
+    def test_default_day_options_seeded_by_migration(self):
+        from tasks.models import DayOption
+        names = set(DayOption.objects.values_list("name", flat=True))
+        self.assertIn("Every Day", names)
+        self.assertIn("Odd Days (Mon/Wed/Fri)", names)
+        self.assertIn("Even Days (Tue/Thu/Sat)", names)
+
+    def test_custom_day_option_crud_and_task_assignment(self):
+        from django.contrib import admin
+        from tasks.models import DayOption
+
+        self.assertIn(DayOption, admin.site._registry)
+
+        # Create custom DayOption (Weekends: Sat + Sun)
+        weekend_opt = DayOption.objects.create(
+            name="Weekends Only",
+            icon="🌴",
+            saturday=True,
+            sunday=True,
+            order=10,
+            is_active=True,
+        )
+
+        # Appears in Add Task form dropdown
+        add_resp = self.client.get(reverse("add_task"))
+        self.assertEqual(add_resp.status_code, 200)
+        self.assertContains(add_resp, "Weekends Only")
+
+        # Assign a task via TaskForm using the custom DayOption
+        form = TaskForm(data={
+            "title": "Weekend Review",
+            "task_type": f"dayopt_{weekend_opt.id}",
+            "order": 1,
+            "is_active": True,
+        })
+        self.assertTrue(form.is_valid(), form.errors)
+        task = form.save()
+        self.assertEqual(task.day_option, weekend_opt)
+        self.assertEqual(task.task_type, Task.DAY_OPTION)
+
+        # Available Sat & Sun, not Mon
+        self.assertTrue(task.is_available_on(self.saturday))
+        self.assertTrue(task.is_available_on(self.sunday))
+        self.assertFalse(task.is_available_on(self.monday))
+
+        pending_sat, _ = get_tasks_for_day("even", self.saturday)
+        self.assertIn(task, pending_sat)
+
+        # Update DayOption in Admin: add Monday, remove Sunday
+        weekend_opt.monday = True
+        weekend_opt.sunday = False
+        weekend_opt.name = "Sat & Mon"
+        weekend_opt.save()
+
+        task.refresh_from_db()
+        self.assertTrue(task.is_available_on(self.monday))
+        self.assertFalse(task.is_available_on(self.sunday))
+        self.assertEqual(task.get_assignment_display(), "Sat & Mon")
+
+        # Appears in Manage Tasks under updated DayOption group
+        manage_resp = self.client.get(reverse("manage_tasks"))
+        self.assertEqual(manage_resp.status_code, 200)
+        self.assertContains(manage_resp, "Sat &amp; Mon")
+        self.assertContains(manage_resp, "Weekend Review")
+
+        # Delete DayOption -> task unlinked & no longer appears in daily view
+        weekend_opt.delete()
+        task.refresh_from_db()
+        self.assertIsNone(task.day_option)
+        self.assertFalse(task.is_available_on(self.saturday))
+
+    def test_reorder_tasks_persists_in_database_and_survives_refresh(self):
+        import json
+        from tasks.models import DayOption
+
+        all_days = DayOption.objects.create(
+            name="All 7 Days",
+            monday=True, tuesday=True, wednesday=True, thursday=True,
+            friday=True, saturday=True, sunday=True,
+            order=99,
+        )
+        t1 = Task.objects.create(title="Task Alpha", task_type=Task.DAY_OPTION, day_option=all_days, order=1)
+        t2 = Task.objects.create(title="Task Beta", task_type=Task.DAY_OPTION, day_option=all_days, order=2)
+        t3 = Task.objects.create(title="Task Gamma", task_type=Task.DAY_OPTION, day_option=all_days, order=3)
+
+        # Initial order on home page
+        resp1 = self.client.get(reverse("home"))
+        self.assertEqual(resp1.status_code, 200)
+        self.assertEqual([t.id for t in resp1.context["pending_tasks"]], [t1.id, t2.id, t3.id])
+        self.assertContains(resp1, 'draggable="true"')
+        self.assertContains(resp1, "Sr.")
+        self.assertContains(resp1, reverse("reorder_tasks"))
+
+        # Reorder via drag-and-drop endpoint: [t3, t1, t2]
+        reorder_resp = self.client.post(
+            reverse("reorder_tasks"),
+            data=json.dumps({"task_ids": [t3.id, t1.id, t2.id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(reorder_resp.status_code, 200)
+        self.assertEqual(reorder_resp.json()["status"], "ok")
+
+        # Verify database orders updated
+        t1.refresh_from_db()
+        t2.refresh_from_db()
+        t3.refresh_from_db()
+        self.assertLess(t3.order, t1.order)
+        self.assertLess(t1.order, t2.order)
+
+        # Refresh home page -> order remains [t3, t1, t2]
+        resp2 = self.client.get(reverse("home"))
+        self.assertEqual([t.id for t in resp2.context["pending_tasks"]], [t3.id, t1.id, t2.id])
+
+    def test_reorder_tasks_normalizes_duplicate_orders_and_handles_invalid_input(self):
+        import json
+        from tasks.models import DayOption
+
+        all_days = DayOption.objects.create(
+            name="All 7 Days 2",
+            monday=True, tuesday=True, wednesday=True, thursday=True,
+            friday=True, saturday=True, sunday=True,
+            order=99,
+        )
+        # All start with order=1
+        t1 = Task.objects.create(title="Dup 1", task_type=Task.DAY_OPTION, day_option=all_days, order=1)
+        t2 = Task.objects.create(title="Dup 2", task_type=Task.DAY_OPTION, day_option=all_days, order=1)
+        t3 = Task.objects.create(title="Dup 3", task_type=Task.DAY_OPTION, day_option=all_days, order=1)
+
+        reorder_resp = self.client.post(
+            reverse("reorder_tasks"),
+            data=json.dumps({"task_ids": [t2.id, t3.id, t1.id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(reorder_resp.status_code, 200)
+
+        resp = self.client.get(reverse("home"))
+        self.assertEqual([t.id for t in resp.context["pending_tasks"]], [t2.id, t3.id, t1.id])
+
+        # Invalid payload checks
+        bad_resp = self.client.post(reverse("reorder_tasks"), data="not-json", content_type="application/json")
+        self.assertEqual(bad_resp.status_code, 400)
+        empty_resp = self.client.post(reverse("reorder_tasks"), data=json.dumps({"task_ids": []}), content_type="application/json")
+        self.assertEqual(empty_resp.status_code, 400)
+
+

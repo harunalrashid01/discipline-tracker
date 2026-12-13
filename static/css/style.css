@@ -1539,3 +1539,84 @@ a.cat-pill.cat-pill--active:first-child {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ================================================================
+   DRAG & DROP REORDERING + SERIAL NUMBER (SR. NO.)
+================================================================ */
+
+.reorder-hint {
+  font-size: 0.65rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  text-transform: none;
+  color: var(--clr-text-muted);
+  margin-left: 0.35rem;
+}
+
+.reorder-status {
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--clr-green);
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  margin-left: 0.35rem;
+}
+.reorder-status.visible {
+  opacity: 1;
+}
+.reorder-status--error {
+  color: var(--clr-red);
+}
+
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--clr-text-muted);
+  font-size: 1rem;
+  line-height: 1;
+  letter-spacing: -2px;
+  cursor: grab;
+  padding: 0.35rem 0.2rem;
+  border-radius: var(--radius-xs);
+  user-select: none;
+  touch-action: none;
+  flex-shrink: 0;
+  transition: color var(--transition-fast), background var(--transition-fast);
+}
+.drag-handle:hover {
+  color: var(--clr-accent);
+  background: rgba(249, 115, 22, 0.08);
+}
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.task-num-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.sr-label {
+  font-size: 0.52rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--clr-text-muted);
+  line-height: 1;
+}
+
+.task-card[draggable="true"] {
+  cursor: grab;
+}
+.task-card.dragging {
+  opacity: 0.45;
+  border-color: var(--clr-accent);
+  box-shadow: 0 0 0 2px var(--clr-accent-glow);
+  transform: scale(0.99);
+}

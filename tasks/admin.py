@@ -3,6 +3,7 @@ from django.utils.html import format_html
 from .models import (
     Category,
     Countdown,
+    DayOption,
     DisciplineSettings,
     Goal,
     MotivationQuote,
@@ -10,6 +11,37 @@ from .models import (
     TaskCompletion,
     TaskDateAssignment,
 )
+
+
+# ─── DayOption ───────────────────────────────────────────────────────────────
+
+@admin.register(DayOption)
+class DayOptionAdmin(admin.ModelAdmin):
+    list_display = ["order", "icon", "name", "days_summary", "task_count", "is_active"]
+    list_display_links = ["name"]
+    list_editable = ["order", "is_active"]
+    list_filter = ["is_active", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+    search_fields = ["name"]
+    ordering = ["order", "name"]
+
+    fieldsets = (
+        (None, {
+            "fields": ("name", "icon", "order", "is_active"),
+            "description": "Manage day options (e.g. Every Day, Odd Days, Even Days, or custom weekday combinations).",
+        }),
+        ("Active Days of Week", {
+            "fields": ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"),
+            "description": "Check the days of the week on which tasks using this option should appear.",
+        }),
+    )
+
+    @admin.display(description="Days")
+    def days_summary(self, obj):
+        return obj.get_days_summary()
+
+    @admin.display(description="Tasks")
+    def task_count(self, obj):
+        return obj.tasks.count()
 
 
 # ─── Category ────────────────────────────────────────────────────────────────
@@ -87,9 +119,9 @@ class TaskDateAssignmentInline(admin.TabularInline):
 
 @admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
-    list_display = ["order", "title", "category_badge", "task_type", "repeat", "time_slot", "weekday_display", "is_active", "updated_at"]
+    list_display = ["order", "title", "category_badge", "schedule_display", "day_option", "repeat", "is_active", "updated_at"]
     list_display_links = ["title"]
-    list_filter = ["task_type", "repeat", "time_slot", "category", "is_active", "weekday"]
+    list_filter = ["day_option", "task_type", "repeat", "category", "is_active", "weekday"]
     search_fields = ["title", "description"]
     list_editable = ["order", "repeat", "is_active"]
     ordering = ["order", "created_at"]
@@ -100,8 +132,11 @@ class TaskAdmin(admin.ModelAdmin):
             "fields": ("title", "description")
         }),
         ("Scheduling & Section", {
-            "fields": ("task_type", "time_slot", "weekday", "order", "repeat", "is_active"),
-            "description": "Control when, in which time section, and whether this task repeats or is active.",
+            "fields": ("task_type", "day_option", "weekday", "order", "repeat", "is_active"),
+            "description": (
+                "Select a <b>Day Option</b> (e.g. Every Day, Odd Days, Even Days, or custom) for recurring schedules, "
+                "or set <b>Task type</b> to Today Only / Specific Weekday / Particular Date(s)."
+            ),
         }),
         ("Category", {
             "fields": ("category",),
@@ -109,11 +144,18 @@ class TaskAdmin(admin.ModelAdmin):
         }),
     )
 
-    @admin.display(description="Weekday")
-    def weekday_display(self, obj):
-        if obj.task_type == Task.WEEKDAY and obj.weekday is not None:
-            return obj.get_weekday_display()
-        return "-"
+    def save_model(self, request, obj, form, change):
+        if obj.day_option is not None and obj.task_type in (
+            Task.DAY_OPTION, Task.PERMANENT, Task.ODD, Task.EVEN
+        ):
+            obj.task_type = Task.DAY_OPTION
+        elif obj.task_type in (Task.TODAY, Task.WEEKDAY, Task.DATE):
+            obj.day_option = None
+        super().save_model(request, obj, form, change)
+
+    @admin.display(description="Schedule")
+    def schedule_display(self, obj):
+        return obj.get_assignment_display()
 
     @admin.display(description="Category")
     def category_badge(self, obj):

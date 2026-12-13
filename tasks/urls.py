@@ -12,6 +12,7 @@ urlpatterns = [
     # AJAX endpoints (called by JavaScript — no page reload)
     path("tasks/complete/<int:task_id>/", views.complete_task, name="complete_task"),
     path("tasks/undo/<int:task_id>/", views.undo_task, name="undo_task"),
+    path("tasks/reorder/", views.reorder_tasks, name="reorder_tasks"),
 
     # History page
     path("history/", views.history, name="history"),

@@ -135,6 +135,229 @@ function undoTask(taskId) {
     });
 }
 
+// ─── Serial Numbers (Sr. No.) & Group Counts ───────────────────────
+function updateListSerialNumbers(listId, groupId, badgeId) {
+  const listEl = document.getElementById(listId);
+  const groupEl = document.getElementById(groupId);
+  const badgeEl = document.getElementById(badgeId);
+  if (!listEl) {
+    if (groupEl) groupEl.style.display = "none";
+    return;
+  }
+
+  const cards = Array.from(listEl.querySelectorAll(".task-card"));
+  cards.forEach((card, index) => {
+    const sr = index + 1;
+    const numEl = card.querySelector(".sr-number") || card.querySelector(".task-number");
+    if (numEl) {
+      numEl.textContent = sr;
+    }
+    const numWrap = card.querySelector(".task-num-wrap");
+    if (numWrap) {
+      numWrap.setAttribute("title", "Sr. No. " + sr);
+    }
+  });
+
+  if (badgeEl) {
+    badgeEl.textContent = cards.length;
+  }
+  if (groupEl) {
+    groupEl.style.display = cards.length > 0 ? "" : "none";
+  }
+}
+
+function updateSerialNumbers() {
+  updateListSerialNumbers("pending-list", "pending-group", "pending-count-badge");
+  updateListSerialNumbers("completed-list", "completed-group", "completed-count-badge");
+}
+
+// ─── Save Reordered Task List to Database ─────────────────────────
+let reorderStatusTimer = null;
+
+function showReorderStatus(text, isError) {
+  const statusEl = document.getElementById("reorder-status");
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.classList.toggle("reorder-status--error", !!isError);
+  statusEl.classList.add("visible");
+  if (reorderStatusTimer) clearTimeout(reorderStatusTimer);
+  reorderStatusTimer = setTimeout(() => {
+    statusEl.classList.remove("visible");
+  }, 2000);
+}
+
+function saveTaskOrder(listEl) {
+  if (!listEl || !window.REORDER_URL) return;
+  const taskIds = Array.from(listEl.querySelectorAll(".task-card[data-task-id]"))
+    .map((card) => parseInt(card.dataset.taskId, 10))
+    .filter((id) => !Number.isNaN(id));
+
+  if (taskIds.length === 0) return;
+
+  fetch(window.REORDER_URL, {
+    method: "POST",
+    headers: {
+      "X-CSRFToken": getCsrfToken(),
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ task_ids: taskIds }),
+  })
+    .then((res) => res.json().then((data) => ({ ok: res.ok, data })))
+    .then(({ ok, data }) => {
+      if (ok && data.status === "ok") {
+        showReorderStatus("✓ Order saved", false);
+      } else {
+        showReorderStatus("Could not save order", true);
+      }
+    })
+    .catch(() => {
+      showReorderStatus("Could not save order", true);
+    });
+}
+
+// ─── Drag & Drop Task Reordering (Desktop + Mobile Touch) ────────
+function getDragAfterElement(container, y) {
+  const draggableElements = Array.from(
+    container.querySelectorAll(".task-card:not(.dragging)")
+  );
+
+  return draggableElements.reduce(
+    (closest, child) => {
+      const box = child.getBoundingClientRect();
+      const offset = y - box.top - box.height / 2;
+      if (offset < 0 && offset > closest.offset) {
+        return { offset: offset, element: child };
+      }
+      return closest;
+    },
+    { offset: Number.NEGATIVE_INFINITY, element: null }
+  ).element;
+}
+
+function getOrderSignature(listEl) {
+  if (!listEl) return "";
+  return Array.from(listEl.querySelectorAll(".task-card[data-task-id]"))
+    .map((el) => el.dataset.taskId)
+    .join(",");
+}
+
+function initSortableLists() {
+  const bookSection = document.querySelector(".book-section");
+  if (!bookSection) return;
+
+  let draggedCard = null;
+  let sourceList = null;
+  let initialOrderSig = "";
+
+  // Desktop HTML5 Drag & Drop via event delegation
+  bookSection.addEventListener("dragstart", function (e) {
+    const card = e.target.closest(".task-card[draggable='true']");
+    const list = card ? card.closest(".sortable-task-list") : null;
+    if (!card || !list) return;
+
+    draggedCard = card;
+    sourceList = list;
+    initialOrderSig = getOrderSignature(list);
+    card.classList.add("dragging");
+
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", card.dataset.taskId || "");
+    }
+  });
+
+  bookSection.addEventListener("dragover", function (e) {
+    if (!draggedCard || !sourceList) return;
+    const targetList = e.target.closest(".sortable-task-list");
+    if (targetList !== sourceList) return;
+
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = "move";
+    }
+
+    const afterElement = getDragAfterElement(sourceList, e.clientY);
+    if (afterElement == null) {
+      sourceList.appendChild(draggedCard);
+    } else if (afterElement !== draggedCard) {
+      sourceList.insertBefore(draggedCard, afterElement);
+    }
+  });
+
+  bookSection.addEventListener("drop", function (e) {
+    if (!draggedCard || !sourceList) return;
+    e.preventDefault();
+  });
+
+  bookSection.addEventListener("dragend", function () {
+    if (!draggedCard) return;
+    draggedCard.classList.remove("dragging");
+
+    if (sourceList && getOrderSignature(sourceList) !== initialOrderSig) {
+      updateSerialNumbers();
+      saveTaskOrder(sourceList);
+    }
+
+    draggedCard = null;
+    sourceList = null;
+    initialOrderSig = "";
+  });
+
+  // Mobile Touch Drag & Drop via .drag-handle
+  let touchCard = null;
+  let touchList = null;
+  let touchInitialSig = "";
+
+  bookSection.addEventListener(
+    "touchstart",
+    function (e) {
+      const handle = e.target.closest(".drag-handle");
+      if (!handle) return;
+      const card = handle.closest(".task-card");
+      const list = card ? card.closest(".sortable-task-list") : null;
+      if (!card || !list) return;
+
+      e.preventDefault();
+      touchCard = card;
+      touchList = list;
+      touchInitialSig = getOrderSignature(list);
+      touchCard.classList.add("dragging");
+    },
+    { passive: false }
+  );
+
+  bookSection.addEventListener(
+    "touchmove",
+    function (e) {
+      if (!touchCard || !touchList || !e.touches.length) return;
+      e.preventDefault();
+      const touchY = e.touches[0].clientY;
+      const afterElement = getDragAfterElement(touchList, touchY);
+      if (afterElement == null) {
+        touchList.appendChild(touchCard);
+      } else if (afterElement !== touchCard) {
+        touchList.insertBefore(touchCard, afterElement);
+      }
+    },
+    { passive: false }
+  );
+
+  function finishTouchDrag() {
+    if (!touchCard) return;
+    touchCard.classList.remove("dragging");
+    if (touchList && getOrderSignature(touchList) !== touchInitialSig) {
+      updateSerialNumbers();
+      saveTaskOrder(touchList);
+    }
+    touchCard = null;
+    touchList = null;
+    touchInitialSig = "";
+  }
+
+  bookSection.addEventListener("touchend", finishTouchDrag);
+  bookSection.addEventListener("touchcancel", finishTouchDrag);
+}
+
 // ─── Move card to Completed section ──────────────────────────────
 function moveCardToCompleted(card, taskId) {
   // Short delay so user sees the animation
@@ -169,7 +392,6 @@ function moveCardToCompleted(card, taskId) {
     let completedList = document.getElementById("completed-list");
 
     if (!completedList) {
-      // Create the completed group section
       const bookSection = document.querySelector(".book-section");
       const groupDiv = document.createElement("div");
       groupDiv.className = "tasks-group";
@@ -177,18 +399,17 @@ function moveCardToCompleted(card, taskId) {
       groupDiv.innerHTML = `
         <h2 class="tasks-group-heading completed-heading">
           <span class="heading-dot dot-completed"></span>
-          COMPLETED TASKS
+          COMPLETED
+          <span class="tasks-count-badge tasks-count-badge--done" id="completed-count-badge">0</span>
         </h2>
-        <div class="task-list" id="completed-list"></div>
+        <div class="task-list sortable-task-list" id="completed-list"></div>
       `;
       bookSection.appendChild(groupDiv);
       completedList = document.getElementById("completed-list");
     }
 
     completedList.appendChild(card);
-
-    // Refresh slot filter visibility
-    filterBySlot(window.currentSlotFilter, document.querySelector(".time-tab-btn.active"));
+    updateSerialNumbers();
   }, 280);
 }
 
@@ -197,6 +418,7 @@ function moveCardToPending(card, taskId) {
   setTimeout(() => {
     card.classList.remove("undoing", "task-card--completed");
     card.classList.add("task-card--pending");
+    card.setAttribute("draggable", "true");
 
     // Restore number badge
     const numEl = card.querySelector(".task-number");
@@ -216,19 +438,34 @@ function moveCardToPending(card, taskId) {
       doneBtn.className = "btn-done";
       doneBtn.id = "done-btn-" + taskId;
       doneBtn.setAttribute("aria-label", "Mark task as done");
-      doneBtn.textContent = "✓ Done";
+      doneBtn.innerHTML = '<span class="btn-done-icon">✓</span><span class="btn-done-text">Done</span>';
       doneBtn.onclick = function () { completeTask(taskId); };
       oldBtn.replaceWith(doneBtn);
     }
 
-    // Move back to pending list
+    // Move back to pending list — create list if it doesn't exist
     let pendingList = document.getElementById("pending-list");
-    if (pendingList) {
-      pendingList.appendChild(card);
+    if (!pendingList) {
+      const bookSection = document.querySelector(".book-section");
+      const groupDiv = document.createElement("div");
+      groupDiv.className = "tasks-group";
+      groupDiv.id = "pending-group";
+      groupDiv.innerHTML = `
+        <h2 class="tasks-group-heading pending-heading">
+          <span class="heading-dot dot-pending"></span>
+          PENDING
+          <span class="reorder-hint">Drag ⋮⋮ to reorder</span>
+          <span class="reorder-status" id="reorder-status" aria-live="polite"></span>
+          <span class="tasks-count-badge" id="pending-count-badge">0</span>
+        </h2>
+        <div class="task-list sortable-task-list" id="pending-list"></div>
+      `;
+      bookSection.prepend(groupDiv);
+      pendingList = document.getElementById("pending-list");
     }
 
-    // Refresh slot filter visibility
-    filterBySlot(window.currentSlotFilter, document.querySelector(".time-tab-btn.active"));
+    pendingList.appendChild(card);
+    updateSerialNumbers();
   }, 280);
 }
 
@@ -286,7 +523,6 @@ function filterBySlot(slot, btnElement) {
 
   // Handle empty slot state
   const emptySlotEl = document.getElementById("empty-slot-state");
-  const overallEmptyEl = document.getElementById("overall-empty-state");
 
   if (emptySlotEl && allCards.length > 0) {
     if (visibleCount === 0) {
@@ -318,6 +554,9 @@ document.addEventListener("DOMContentLoaded", function () {
       bar.style.width = width;
     }, 200);
   }
+
+  initSortableLists();
+  updateSerialNumbers();
 
   // Initialize slot filter to current active time slot
   const currentTabBtn = document.getElementById("tab-btn-current");

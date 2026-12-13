@@ -78,19 +78,87 @@ class Category(models.Model):
         }
 
 
+class DayOption(models.Model):
+    """
+    Admin-manageable recurring day schedule options (e.g. Every Day, Odd Days, Even Days, Weekends).
+    """
+
+    name = models.CharField(
+        max_length=100,
+        unique=True,
+        help_text="Option name (e.g. Every Day, Odd Days, Even Days, Weekends)",
+    )
+    icon = models.CharField(max_length=20, blank=True, default="📅", help_text="Emoji icon")
+    legacy_code = models.CharField(
+        max_length=20,
+        blank=True,
+        default="",
+        help_text="Optional built-in code (permanent / odd / even)",
+    )
+    monday = models.BooleanField(default=False)
+    tuesday = models.BooleanField(default=False)
+    wednesday = models.BooleanField(default=False)
+    thursday = models.BooleanField(default=False)
+    friday = models.BooleanField(default=False)
+    saturday = models.BooleanField(default=False)
+    sunday = models.BooleanField(default=False)
+    order = models.PositiveIntegerField(default=1, help_text="Display order — lower number appears first")
+    is_active = models.BooleanField(
+        default=True,
+        help_text="Only active day options appear when creating or assigning a task",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["order", "name"]
+        verbose_name = "Day Option"
+        verbose_name_plural = "Day Options"
+
+    def __str__(self):
+        return f"{self.icon} {self.name}" if self.icon else self.name
+
+    def matches_date(self, target_date):
+        flags = (
+            self.monday,
+            self.tuesday,
+            self.wednesday,
+            self.thursday,
+            self.friday,
+            self.saturday,
+            self.sunday,
+        )
+        return flags[target_date.weekday()]
+
+    def get_days_summary(self):
+        names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        flags = [
+            self.monday,
+            self.tuesday,
+            self.wednesday,
+            self.thursday,
+            self.friday,
+            self.saturday,
+            self.sunday,
+        ]
+        selected = [n for n, f in zip(names, flags) if f]
+        return ", ".join(selected) if selected else "No days selected"
+
+
 class Task(models.Model):
     """
     A task that appears in the daily task list.
 
     task_type controls WHEN this task appears:
-      'permanent' → every non-Sunday day
-      'odd'       → Monday, Wednesday, Friday
-      'even'      → Tuesday, Thursday, Saturday
-      'today'     → Assigned date only
-      'weekday'   → Specific day of week (Monday=0 ... Sunday=6)
-      'date'      → Specific calendar dates (via TaskDateAssignment)
+      'day_option' → managed DayOption schedule (Every Day, Odd Days, Even Days, custom)
+      'permanent'  → legacy every non-Sunday day
+      'odd'        → legacy Monday, Wednesday, Friday
+      'even'       → legacy Tuesday, Thursday, Saturday
+      'today'      → Assigned date only
+      'weekday'    → Specific day of week (Monday=0 ... Sunday=6)
+      'date'       → Specific calendar dates (via TaskDateAssignment)
     """
 
+    DAY_OPTION = "day_option"
     PERMANENT = "permanent"
     ODD = "odd"
     EVEN = "even"
@@ -99,6 +167,7 @@ class Task(models.Model):
     DATE = "date"
 
     TASK_TYPE_CHOICES = [
+        (DAY_OPTION, "Day Option (Managed)"),
         (PERMANENT, "Every Day (Permanent)"),
         (ODD, "Odd Days (Mon/Wed/Fri)"),
         (EVEN, "Even Days (Tue/Thu/Sat)"),
@@ -171,6 +240,14 @@ class Task(models.Model):
         related_name="tasks",
         help_text="Category this task belongs to (optional)",
     )
+    day_option = models.ForeignKey(
+        "DayOption",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="tasks",
+        help_text="Managed day option schedule (Every Day, Odd Days, Even Days, or custom)",
+    )
 
     class Meta:
         ordering = ["order", "created_at"]
@@ -178,7 +255,7 @@ class Task(models.Model):
         verbose_name_plural = "Tasks"
 
     def __str__(self):
-        return f"[{self.get_task_type_display()}] #{self.order} — {self.title}"
+        return f"[{self.get_assignment_display()}] #{self.order} — {self.title}"
 
     def is_completed_on(self, target_date):
         """
@@ -195,12 +272,16 @@ class Task(models.Model):
 
         w = target_date.weekday()
 
-        if self.task_type == self.PERMANENT:
-            return w != 6
-        elif self.task_type == self.ODD:
-            return w in (0, 2, 4)
-        elif self.task_type == self.EVEN:
-            return w in (1, 3, 5)
+        if self.task_type in (self.DAY_OPTION, self.PERMANENT, self.ODD, self.EVEN):
+            if self.day_option is not None:
+                return self.day_option.is_active and self.day_option.matches_date(target_date)
+            if self.task_type == self.PERMANENT:
+                return w != 6
+            elif self.task_type == self.ODD:
+                return w in (0, 2, 4)
+            elif self.task_type == self.EVEN:
+                return w in (1, 3, 5)
+            return False
         elif self.task_type == self.TODAY:
             return self.date_assignments.filter(date=target_date).exists()
         elif self.task_type == self.WEEKDAY:
@@ -213,12 +294,16 @@ class Task(models.Model):
         """
         Returns a friendly string describing when this task appears.
         """
+        if self.day_option and self.task_type in (self.DAY_OPTION, self.PERMANENT, self.ODD, self.EVEN):
+            return self.day_option.name
         if self.task_type == self.PERMANENT:
             return "Permanent"
         elif self.task_type == self.ODD:
             return "Odd (Mon/Wed/Fri)"
         elif self.task_type == self.EVEN:
             return "Even (Tue/Thu/Sat)"
+        elif self.task_type == self.DAY_OPTION:
+            return "Day Option (Unassigned)"
         elif self.task_type == self.TODAY:
             assignment = self.date_assignments.first()
             if assignment:

@@ -1,6 +1,8 @@
 from datetime import date, timedelta
+import json
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -11,6 +13,7 @@ from .forms import CategoryForm, TaskForm
 from .models import (
     Category,
     Countdown,
+    DayOption,
     DisciplineSettings,
     Goal,
     MotivationQuote,
@@ -64,18 +67,36 @@ def is_task_available_on(task: Task, today: date) -> bool:
 def get_applicable_tasks_query(target_date: date):
     """
     Builds the Q filter for tasks applicable on target_date.
+    Supports managed DayOption schedules as well as legacy permanent/odd/even tasks.
     """
     weekday = target_date.weekday()
+    weekday_field = [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ][weekday]
+
     conditions = Q()
 
+    conditions |= Q(
+        task_type__in=[Task.DAY_OPTION, Task.PERMANENT, Task.ODD, Task.EVEN],
+        day_option__isnull=False,
+        day_option__is_active=True,
+        **{f"day_option__{weekday_field}": True},
+    )
+
     if weekday != 6:
-        conditions |= Q(task_type=Task.PERMANENT)
+        conditions |= Q(task_type=Task.PERMANENT, day_option__isnull=True)
 
     if weekday in (0, 2, 4):
-        conditions |= Q(task_type=Task.ODD)
+        conditions |= Q(task_type=Task.ODD, day_option__isnull=True)
 
     if weekday in (1, 3, 5):
-        conditions |= Q(task_type=Task.EVEN)
+        conditions |= Q(task_type=Task.EVEN, day_option__isnull=True)
 
     conditions |= Q(task_type=Task.TODAY, date_assignments__date=target_date)
     conditions |= Q(task_type=Task.WEEKDAY, weekday=weekday)
@@ -354,6 +375,59 @@ def undo_task(request, task_id):
 
 
 @login_required
+@require_POST
+def reorder_tasks(request):
+    """
+    AJAX endpoint: save dragged task order to the database.
+    Expects JSON payload: {"task_ids": [3, 1, 2, ...]}
+    """
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+        raw_ids = payload.get("task_ids", [])
+    except (ValueError, TypeError, AttributeError):
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return JsonResponse({"status": "error", "message": "No task IDs provided."}, status=400)
+
+    ordered_ids = []
+    seen = set()
+    for item in raw_ids:
+        try:
+            tid = int(item)
+        except (ValueError, TypeError):
+            return JsonResponse({"status": "error", "message": "Invalid task ID."}, status=400)
+        if tid not in seen:
+            seen.add(tid)
+            ordered_ids.append(tid)
+
+    tasks_by_id = {t.id: t for t in Task.objects.filter(id__in=ordered_ids)}
+    valid_tasks = [tasks_by_id[tid] for tid in ordered_ids if tid in tasks_by_id]
+    if not valid_tasks:
+        return JsonResponse({"status": "error", "message": "No matching tasks found."}, status=404)
+
+    sorted_existing = sorted(t.order for t in valid_tasks)
+    target_orders = []
+    prev = None
+    for val in sorted_existing:
+        next_val = max(1, val)
+        if prev is not None and next_val <= prev:
+            next_val = prev + 1
+        target_orders.append(next_val)
+        prev = next_val
+
+    with transaction.atomic():
+        for task_obj, new_order in zip(valid_tasks, target_orders):
+            task_obj.order = new_order
+        Task.objects.bulk_update(valid_tasks, ["order"])
+
+    return JsonResponse({
+        "status": "ok",
+        "orders": {str(t.id): t.order for t in valid_tasks},
+    })
+
+
+@login_required
 def history(request):
     """
     History page — shows completion summary grouped by date.
@@ -399,13 +473,40 @@ def history(request):
 @login_required
 def manage_tasks(request):
     """
-    Task management page — list all tasks with edit/delete options.
+    Task management page — list all tasks grouped by Day Options and date schedules.
     """
     Task.sync_date_tasks(timezone.localdate())
-    tasks = Task.objects.all().order_by("task_type", "order")
+    tasks = list(
+        Task.objects.select_related("day_option", "category")
+        .prefetch_related("date_assignments")
+        .all()
+        .order_by("order", "created_at")
+    )
+    day_options = list(DayOption.objects.filter(is_active=True).order_by("order", "name"))
+
+    recurring_types = {Task.DAY_OPTION, Task.PERMANENT, Task.ODD, Task.EVEN}
+    day_option_groups = []
+    grouped_ids = set()
+    for opt in day_options:
+        opt_tasks = [t for t in tasks if t.day_option_id == opt.id and t.task_type in recurring_types]
+        day_option_groups.append({"option": opt, "tasks": opt_tasks})
+        grouped_ids.update(t.id for t in opt_tasks)
+
+    other_recurring_tasks = [
+        t for t in tasks if t.id not in grouped_ids and t.task_type in recurring_types
+    ]
+    today_tasks = [t for t in tasks if t.task_type == Task.TODAY]
+    weekday_tasks = [t for t in tasks if t.task_type == Task.WEEKDAY]
+    date_tasks = [t for t in tasks if t.task_type == Task.DATE]
+
     site_settings = DisciplineSettings.get_settings()
     context = {
         "tasks": tasks,
+        "day_option_groups": day_option_groups,
+        "other_recurring_tasks": other_recurring_tasks,
+        "today_tasks": today_tasks,
+        "weekday_tasks": weekday_tasks,
+        "date_tasks": date_tasks,
         "site_settings": site_settings,
     }
     return render(request, "manage_tasks.html", context)
