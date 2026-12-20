@@ -5,6 +5,7 @@
 
 {% block content %}
 
+{% if not site_settings.hide_home_sections %}
 <!-- ══════════════════════════════════════════════════════════
      COUNTDOWN SECTION
 ══════════════════════════════════════════════════════════ -->
@@ -111,6 +112,7 @@
   </div>
   {% endif %}
 </section>
+{% endif %}
 {% endif %}
 
 
@@ -236,6 +238,7 @@
 </section>
 
 
+{% if not site_settings.hide_home_sections %}
 <!-- ══════════════════════════════════════════════════════════
      FINAL COUNTDOWN (BOTTOM MINI CARD)
 ══════════════════════════════════════════════════════════ -->
@@ -263,6 +266,7 @@
     </div>
   </section>
   {% endfor %}
+{% endif %}
 {% endif %}
 
 {% endblock %}

@@ -852,3 +852,81 @@ class DayOptionAndTaskReorderTests(TestCase):
         self.assertEqual(empty_resp.status_code, 400)
 
 
+class HideUnhideSectionsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="testuser", password="password123")
+        self.client = Client()
+        self.client.force_login(self.user)
+        self.today = timezone.localdate()
+
+        from tasks.models import Category
+        self.category = Category.objects.create(name="Focus", icon="🎯", color="#10b981", order=1)
+        self.countdown = Countdown.objects.create(
+            title="BIG GOAL",
+            target_date=self.today + timedelta(days=10),
+            subtitle="Keep pushing",
+            is_active=True,
+        )
+        self.final_countdown = Countdown.objects.create(
+            title="FINAL GOAL",
+            target_date=self.today + timedelta(days=30),
+            is_final=True,
+            is_active=True,
+        )
+        self.quote = MotivationQuote.objects.create(
+            quote="Stay disciplined every single day.",
+            is_active=True,
+        )
+        self.task = Task.objects.create(title="My Daily Task", task_type=Task.TODAY, category=self.category, order=1)
+        TaskDateAssignment.objects.create(task=self.task, date=self.today)
+
+    def test_hide_and_unhide_persists_in_database_and_controls_all_three_sections(self):
+        # 1. Default state: sections visible, header shows "Hide"
+        resp1 = self.client.get(reverse("home"))
+        self.assertEqual(resp1.status_code, 200)
+        self.assertContains(resp1, "Hide")
+        self.assertContains(resp1, "BIG GOAL")
+        self.assertContains(resp1, "FINAL GOAL")
+        self.assertContains(resp1, "Stay disciplined every single day.")
+        self.assertContains(resp1, "Filter by Category")
+        self.assertContains(resp1, "My Daily Task")
+
+        # 2. Click Hide -> saves hide_home_sections=True in DB
+        toggle_resp = self.client.post(reverse("toggle_home_sections"), {"next": reverse("home")}, follow=True)
+        self.assertEqual(toggle_resp.status_code, 200)
+
+        settings_obj = DisciplineSettings.get_settings()
+        self.assertTrue(settings_obj.hide_home_sections)
+
+        # 3. Sections are hidden, header shows "Unhide", tasks remain visible
+        self.assertContains(toggle_resp, "Unhide")
+        self.assertNotContains(toggle_resp, "BIG GOAL")
+        self.assertNotContains(toggle_resp, "FINAL GOAL")
+        self.assertNotContains(toggle_resp, "Stay disciplined every single day.")
+        self.assertNotContains(toggle_resp, "Filter by Category")
+        self.assertContains(toggle_resp, "My Daily Task")
+
+        # 4. Simulate page refresh / new client session -> setting persists from DB
+        fresh_client = Client()
+        fresh_client.force_login(self.user)
+        refresh_resp = fresh_client.get(reverse("home"))
+        self.assertContains(refresh_resp, "Unhide")
+        self.assertNotContains(refresh_resp, "BIG GOAL")
+        self.assertNotContains(refresh_resp, "Stay disciplined every single day.")
+        self.assertNotContains(refresh_resp, "Filter by Category")
+
+        # 5. Click Unhide -> saves hide_home_sections=False in DB, all 3 sections return
+        unhide_resp = fresh_client.post(reverse("toggle_home_sections"), {"next": reverse("home")}, follow=True)
+        self.assertEqual(unhide_resp.status_code, 200)
+
+        settings_obj.refresh_from_db()
+        self.assertFalse(settings_obj.hide_home_sections)
+
+        self.assertContains(unhide_resp, "Hide")
+        self.assertContains(unhide_resp, "BIG GOAL")
+        self.assertContains(unhide_resp, "FINAL GOAL")
+        self.assertContains(unhide_resp, "Stay disciplined every single day.")
+        self.assertContains(unhide_resp, "Filter by Category")
+        self.assertContains(unhide_resp, "My Daily Task")
+
+

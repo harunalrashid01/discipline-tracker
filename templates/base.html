@@ -31,6 +31,18 @@
         <a href="{% url 'history' %}" class="nav-link {% if request.resolver_match.url_name == 'history' %}active{% endif %}">History</a>
         <a href="{% url 'manage_tasks' %}" class="nav-link {% if 'manage' in request.path and 'categor' not in request.path %}active{% endif %}">Tasks</a>
         <a href="{% url 'manage_categories' %}" class="nav-link {% if 'categor' in request.path %}active{% endif %}">Categories</a>
+        {% if user.is_authenticated %}
+        <form method="post" action="{% url 'toggle_home_sections' %}" class="nav-toggle-form">
+          {% csrf_token %}
+          <input type="hidden" name="next" value="{{ request.get_full_path }}">
+          <button type="submit"
+                  id="toggle-sections-btn"
+                  class="nav-link nav-toggle-btn {% if site_settings.hide_home_sections %}nav-toggle-btn--hidden{% endif %}"
+                  title="{% if site_settings.hide_home_sections %}Unhide Countdown, Quotes, and Filter sections{% else %}Hide Countdown, Quotes, and Filter sections{% endif %}">
+            {% if site_settings.hide_home_sections %}👁 Unhide{% else %}🙈 Hide{% endif %}
+          </button>
+        </form>
+        {% endif %}
         {% if site_settings.doc_url %}
         <a href="{{ site_settings.doc_url }}" target="_blank" rel="noopener noreferrer" class="nav-link" title="Open Google Doc / Notes">Notes ↗</a>
         {% endif %}

@@ -237,7 +237,8 @@ class GoalAdmin(admin.ModelAdmin):
 
 @admin.register(DisciplineSettings)
 class DisciplineSettingsAdmin(admin.ModelAdmin):
-    list_display = ["__str__", "site_title", "progress_label"]
+    list_display = ["__str__", "site_title", "hide_home_sections", "active_category"]
+    list_editable = ["hide_home_sections"]
 
     def has_add_permission(self, request):
         if DisciplineSettings.objects.exists():

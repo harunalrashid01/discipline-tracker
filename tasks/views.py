@@ -7,6 +7,7 @@ from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .forms import CategoryForm, TaskForm
@@ -301,6 +302,23 @@ def home(request):
     }
 
     return render(request, "home.html", context)
+
+
+@login_required
+@require_POST
+def toggle_home_sections(request):
+    """
+    Toggle visibility of Countdown, Motivation Quotes, and Filter sections
+    on the home page, persisting the boolean state in DisciplineSettings (database).
+    """
+    site_settings = DisciplineSettings.get_settings()
+    site_settings.hide_home_sections = not site_settings.hide_home_sections
+    site_settings.save(update_fields=["hide_home_sections"])
+
+    next_url = request.POST.get("next") or request.META.get("HTTP_REFERER") or ""
+    if next_url and url_has_allowed_host_and_scheme(next_url, allowed_hosts={request.get_host()}):
+        return redirect(next_url)
+    return redirect("home")
 
 
 @login_required

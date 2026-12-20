@@ -8,6 +8,7 @@ from . import views
 urlpatterns = [
     # Homepage (today's tasks)
     path("", views.home, name="home"),
+    path("toggle-sections/", views.toggle_home_sections, name="toggle_home_sections"),
 
     # AJAX endpoints (called by JavaScript — no page reload)
     path("tasks/complete/<int:task_id>/", views.complete_task, name="complete_task"),

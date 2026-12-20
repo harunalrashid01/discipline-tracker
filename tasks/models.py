@@ -571,6 +571,10 @@ class DisciplineSettings(models.Model):
         related_name="+",
         help_text="Currently selected category filter shown on the home page (synced across all devices)",
     )
+    hide_home_sections = models.BooleanField(
+        default=False,
+        help_text="Hide Countdown, Motivation Quotes, and Filter sections on the home page",
+    )
 
     class Meta:
         verbose_name = "Discipline Settings"
